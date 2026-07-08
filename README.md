@@ -35,7 +35,9 @@ This project benchmarks recent foundation models on SURFRAD station data (2024) 
    - Run `Code/3.1.Evaluate_Forecast.py` for global metrics (RMSE, MBE, nRMSE).
    - Run `Code/3.2.Skill.py` for Skill Score analysis.
    - Run `Code/3.3.Evaluate_condition.py` for sky condition breakdown.
-   - Run `Code/3.5.Combination.py` for ensemble analysis.
+   - Run `Code/3.4.Bias_Analysis.py` for MBE versus sky clearness.
+   - Run `Code/3.5.DRA_Example.py` for persistence-hurdle case study plots.
+   - Run `Code/3.6.Combination.py` for ensemble analysis.
 
 ---
 
@@ -74,7 +76,9 @@ This project benchmarks recent foundation models on SURFRAD station data (2024) 
    - 运行 `Code/3.1.Evaluate_Forecast.py` 获取全局指标（RMSE, MBE, nRMSE）。
    - 运行 `Code/3.2.Skill.py` 进行技能得分分析。
    - 运行 `Code/3.3.Evaluate_condition.py` 进行天气条件细分分析。
-   - 运行 `Code/3.5.Combination.py` 进行模型集成分析。
+   - 运行 `Code/3.4.Bias_Analysis.py` 进行天空清晰度与 MBE 分析。
+   - 运行 `Code/3.5.DRA_Example.py` 生成持续性障碍案例图。
+   - 运行 `Code/3.6.Combination.py` 进行模型集成分析。
 
 ---
 **Author**: Dazhi Yang  

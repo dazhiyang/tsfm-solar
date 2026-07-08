@@ -74,6 +74,10 @@ tex/*
 !tex/*_monthly.pdf
 
 # ========== OTHER ==========
+# Revision materials
+Revision1/
+WAF/
+
 # Word documents (not needed for code)
 *.docx
 
