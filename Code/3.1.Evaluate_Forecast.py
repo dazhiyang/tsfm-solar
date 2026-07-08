@@ -4,6 +4,13 @@ import numpy as np
 import os
 import glob
 import warnings
+from scipy import stats
+from matplotlib import cm
+from matplotlib.colors import to_hex
+from plotnine import (
+    ggplot, aes, geom_tile, facet_wrap, labs, theme_minimal, theme,
+    element_text, element_blank, scale_fill_manual, guides, guide_legend,
+)
 
 warnings.filterwarnings("ignore")
 
@@ -11,10 +18,13 @@ warnings.filterwarnings("ignore")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROCESSED_DIR = os.path.join(SCRIPT_DIR, "..", "Data", "Processed")
 FORECAST_DIR = os.path.join(SCRIPT_DIR, "..", "Data", "Forecasts")
-TEX_DIR = os.path.join(SCRIPT_DIR, "..", "tex") # Still defined if needed
+TEX_DIR = os.path.join(SCRIPT_DIR, "..", "Revision1") 
+DM_HEATMAP_OUTPUT = os.path.join(TEX_DIR, "dm_test_heatmap.pdf")
 
 # Define Baseline Model Name
 BASELINE_MODEL = "CLIPER"
+DM_Z_LO = stats.norm.ppf(0.025)
+DM_Z_HI = stats.norm.ppf(0.975)
 
 def load_processed_data(stn_code):
     """Loads the ground truth processed data."""
@@ -111,6 +121,140 @@ def calculate_metrics(y_true, y_pred, zenith):
     raw_sums = {'sse': sse, 'e_sum': error_sum, 'obs_sum': obs_sum, 'n': n}
     return rmse, nrmse, mbe, nmbe, raw_sums
 
+def get_daytime_forecast_errors(y_true, y_pred, zenith):
+    """Returns (obs - pred) series for daytime valid timestamps."""
+    common_idx = y_true.index.intersection(y_pred.index)
+    t = y_true.loc[common_idx]
+    p = y_pred.loc[common_idx]
+    z = zenith.loc[common_idx]
+    mask = (z < 85) & t.notna() & p.notna()
+    return (t - p)[mask]
+
+def dm_statistic(e1, e2, h=1, power=2):
+    """
+    Diebold-Mariano test statistic matching forecast::dm.test (h-step, power loss).
+    e1, e2 are forecast errors (observed - predicted).
+    """
+    e1 = np.asarray(e1, dtype=float)
+    e2 = np.asarray(e2, dtype=float)
+    valid = np.isfinite(e1) & np.isfinite(e2)
+    e1, e2 = e1[valid], e2[valid]
+    n = len(e1)
+    if n < 2:
+        return np.nan
+
+    d = e1 ** power - e2 ** power
+    d_mean = d.mean()
+    v = np.var(d, ddof=1)
+    if h > 1:
+        for lag in range(1, h):
+            v += 2 * np.cov(d[lag:], d[:-lag], ddof=1)[0, 1]
+    if v <= 0 or not np.isfinite(v):
+        return np.nan
+    return d_mean / np.sqrt(v / n)
+
+def compute_dm_counts(station_series, models, variables):
+    """
+    Pairwise DM tests per station; aggregate counts where row model beats column model.
+    Matrix entry DM[i, j] = stations where model i significantly outperforms model j.
+    """
+    n_models = len(models)
+    counts = {var: np.zeros((n_models, n_models), dtype=int) for var in variables}
+
+    for stn_data in station_series.values():
+        for var in variables:
+            if var not in stn_data:
+                continue
+            obs = stn_data[var]["obs"]
+            zenith = stn_data[var]["zenith"]
+            preds = stn_data[var]["preds"]
+
+            errors = {}
+            for mdl in models:
+                if mdl not in preds:
+                    continue
+                err = get_daytime_forecast_errors(obs, preds[mdl], zenith)
+                if len(err) >= 2:
+                    errors[mdl] = err
+
+            for j, m_j in enumerate(models):
+                if m_j not in errors:
+                    continue
+                for k in range(j + 1, n_models):
+                    m_k = models[k]
+                    if m_k not in errors:
+                        continue
+                    common_idx = errors[m_j].index.intersection(errors[m_k].index)
+                    e_j = errors[m_j].loc[common_idx].to_numpy()
+                    e_k = errors[m_k].loc[common_idx].to_numpy()
+                    dm = dm_statistic(e_j, e_k, h=1, power=2)
+                    if np.isnan(dm):
+                        continue
+                    if dm < DM_Z_LO:
+                        counts[var][k, j] += 1
+                    elif dm > DM_Z_HI:
+                        counts[var][j, k] += 1
+
+    return counts
+
+def plot_dm_heatmap(counts, models, output_path):
+    """Stacked GHI / BNI pairwise DM count heatmaps (17x17, discrete viridis)."""
+    rows = []
+    for var, label in [("GHI", "GHI"), ("DNI", "BNI")]:
+        mat = counts[var]
+        for i, row_m in enumerate(models):
+            for j, col_m in enumerate(models):
+                rows.append({
+                    "Model B": row_m,
+                    "Model A": col_m,
+                    "Wins": int(mat[i, j]),
+                    "Variable": label,
+                })
+
+    df = pd.DataFrame(rows)
+    model_order = models[::-1]
+    df["Model B"] = pd.Categorical(df["Model B"], categories=model_order, ordered=True)
+    df["Model A"] = pd.Categorical(df["Model A"], categories=models, ordered=True)
+    df["Variable"] = pd.Categorical(df["Variable"], categories=["GHI", "BNI"], ordered=True)
+    df["Wins"] = pd.Categorical(df["Wins"], categories=list(range(8)), ordered=True)
+
+    viridis = cm.get_cmap("viridis", 8)
+    palette = {i: to_hex(viridis(i / 7)) for i in range(8)}
+
+    mm_to_in = 0.03937
+    p = (
+        ggplot(df, aes(x="Model A", y="Model B", fill="Wins"))
+        + geom_tile(color="white", size=0.1)
+        + facet_wrap("~Variable", ncol=1)
+        + scale_fill_manual(values=palette, name="Winning cases")
+        + guides(fill=guide_legend(nrow=1))
+        + labs(x=None, y=None)
+        + theme_minimal()
+        + theme(
+            text=element_text(family="Times New Roman", size=8),
+            axis_text_x=element_text(angle=45, hjust=1, size=8),
+            axis_text_y=element_text(size=8),
+            legend_position="bottom",
+            legend_box_just="left",
+            legend_entry_spacing_x=2,
+            legend_key_width=7,
+            legend_key_height=7,
+            legend_text=element_text(size=8),
+            legend_title=element_text(size=8),
+            legend_margin=0,
+            panel_grid=element_blank(),
+            panel_spacing=0.02,
+            strip_text=element_text(
+                size=8,
+                family="Times New Roman",
+                margin={"t": 1, "b": -1, "unit": "pt"},
+            ),
+            figure_size=(90 * mm_to_in, 140 * mm_to_in),
+        )
+    )
+    p.save(output_path, dpi=300)
+    print(f"Saved {output_path}")
+
 def main():
     print("--- Starting Forecast Evaluation ---")
     
@@ -123,6 +267,7 @@ def main():
     stations = [STN_MAPPING.get(s, s).upper() for s in raw_stations]
     
     all_stations_metrics = {} # nested dict: stn -> var -> model -> {'rmse':, 'nrmse':, ...}
+    station_series = {}  # stn -> var -> {'obs', 'zenith', 'preds': {model: series}}
     
     all_models = set()
     
@@ -143,6 +288,7 @@ def main():
         forecasts = get_model_forecasts(raw_stn) # {'GHI': {mdl: series}, ...}
         
         metrics = {'GHI': {}, 'DNI': {}}
+        stn_series = {}
         
         # Calculate Metrics
         for var in ['GHI', 'DNI']:
@@ -152,9 +298,11 @@ def main():
             
             y_true = df_obs[obs_col]
             zenith = df_obs['zenith_angle']
+            stn_series[var] = {'obs': y_true, 'zenith': zenith, 'preds': {}}
             
             for m_name, y_pred in forecasts[var].items():
                 all_models.add(m_name)
+                stn_series[var]['preds'][m_name] = y_pred
                 rmse, nrmse, mbe, nmbe, raw_sums = calculate_metrics(y_true, y_pred, zenith)
                 
                 metrics[var][m_name] = {
@@ -164,6 +312,7 @@ def main():
                 }
         
         all_stations_metrics[stn] = metrics
+        station_series[stn] = stn_series
 
     # --- Build Tables ---
     # Desired Format: Two tables (GHI, DNI) in one file.
@@ -386,6 +535,10 @@ def main():
     
     # Save Skill
     save_latex_combined(skill_displays, "overall_skill.tex", "Skill Score (%)")
+
+    # 4. Pairwise Diebold-Mariano test heatmaps
+    dm_counts = compute_dm_counts(station_series, sorted_models, variables)
+    plot_dm_heatmap(dm_counts, sorted_models, DM_HEATMAP_OUTPUT)
     
     print("\nSample GHI RMSE Table:")
     print(rmse_displays['GHI'].iloc[:, :4])

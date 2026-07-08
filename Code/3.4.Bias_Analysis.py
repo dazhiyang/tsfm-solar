@@ -44,6 +44,9 @@ EPS_EXCLUDE = 1.0  # drop exact overcast floor (degenerate Perez ε)
 OVERCAST_EPS_HI = 1.065
 OVERCAST_AXIS_FRAC = 0.15  # share of x-axis devoted to overcast band [1, 1.065]
 
+X_AXIS_TICKS = [1.0, 1.065, 2, 3, 4.5, 6, 9, 12]
+X_AXIS_LABELS = ["1", "1.065", "2", "3", "4.5", "6", "9", "12"]
+
 SELECTED_MODELS = [
     "CLIPER",
     "XGBoost-Kappa",
@@ -220,26 +223,10 @@ def _epsilon_inverse(x):
     return out
 
 
-def _epsilon_breaks(limits):
-    """Axis breaks in transformed coordinates."""
-    breaks = [1.0, 1.015, 1.065, 2, 3, 4.5, 6, 9, 12]
-    lo, hi = limits
-    breaks = [b for b in breaks if lo <= b <= hi]
-    return np.array([_epsilon_forward(b) for b in breaks])
-
-
-def _epsilon_log_format(breaks):
-    """Format break labels as original ε values."""
-    labels = _epsilon_inverse(breaks)
-    return [f"{v:.3g}" if v < 1.1 else f"{v:g}" for v in labels]
-
-
 EPSILON_PLOT_TRANS = trans_new(
     "epsilon_piecewise",
     _epsilon_forward,
     _epsilon_inverse,
-    _epsilon_breaks,
-    _epsilon_log_format,
 )
 
 
@@ -315,6 +302,8 @@ def plot_bias_vs_epsilon(df_bias, selected_models, model_colors, width_in, heigh
         )
         + scale_x_continuous(
             trans=EPSILON_PLOT_TRANS,
+            breaks=X_AXIS_TICKS,
+            labels=X_AXIS_LABELS,
             limits=(EPS_XMIN, EPS_XMAX),
             expand=(0, 0),
         )
