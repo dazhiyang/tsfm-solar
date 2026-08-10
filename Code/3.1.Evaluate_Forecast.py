@@ -18,7 +18,7 @@ warnings.filterwarnings("ignore")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROCESSED_DIR = os.path.join(SCRIPT_DIR, "..", "Data", "Processed")
 FORECAST_DIR = os.path.join(SCRIPT_DIR, "..", "Data", "Forecasts")
-TEX_DIR = os.path.join(SCRIPT_DIR, "..", "Revision1") 
+TEX_DIR = os.path.join(SCRIPT_DIR, "..", "Revision2")
 DM_HEATMAP_OUTPUT = os.path.join(TEX_DIR, "dm_test_heatmap.pdf")
 
 # Define Baseline Model Name
@@ -198,7 +198,10 @@ def compute_dm_counts(station_series, models, variables):
     return counts
 
 def plot_dm_heatmap(counts, models, output_path):
-    """Stacked GHI / BNI pairwise DM count heatmaps (17x17, discrete viridis)."""
+    """Stacked GHI / BNI pairwise DM count heatmaps (17x17, discrete viridis).
+
+    Diagonal cells are drawn in white to indicate self-comparisons are undefined.
+    """
     rows = []
     for var, label in [("GHI", "GHI"), ("DNI", "BNI")]:
         mat = counts[var]
@@ -209,6 +212,7 @@ def plot_dm_heatmap(counts, models, output_path):
                     "Model A": col_m,
                     "Wins": int(mat[i, j]),
                     "Variable": label,
+                    "IsDiag": i == j,
                 })
 
     df = pd.DataFrame(rows)
@@ -218,13 +222,24 @@ def plot_dm_heatmap(counts, models, output_path):
     df["Variable"] = pd.Categorical(df["Variable"], categories=["GHI", "BNI"], ordered=True)
     df["Wins"] = pd.Categorical(df["Wins"], categories=list(range(8)), ordered=True)
 
+    df_off = df[~df["IsDiag"]].copy()
+    df_diag = df[df["IsDiag"]][["Model A", "Model B", "Variable"]].copy()
+
     viridis = cm.get_cmap("viridis", 8)
     palette = {i: to_hex(viridis(i / 7)) for i in range(8)}
 
     mm_to_in = 0.03937
     p = (
-        ggplot(df, aes(x="Model A", y="Model B", fill="Wins"))
+        ggplot(df_off, aes(x="Model A", y="Model B", fill="Wins"))
         + geom_tile(color="white", size=0.1)
+        + geom_tile(
+            data=df_diag,
+            mapping=aes(x="Model A", y="Model B"),
+            fill="white",
+            color="white",
+            size=0.1,
+            inherit_aes=False,
+        )
         + facet_wrap("~Variable", ncol=1)
         + scale_fill_manual(values=palette, name="Winning cases")
         + guides(fill=guide_legend(nrow=1))
@@ -235,10 +250,12 @@ def plot_dm_heatmap(counts, models, output_path):
             axis_text_x=element_text(angle=45, hjust=1, size=8),
             axis_text_y=element_text(size=8),
             legend_position="bottom",
+            legend_justification_bottom="left",
+            legend_title_position="left",
             legend_box_just="left",
-            legend_entry_spacing_x=2,
-            legend_key_width=7,
-            legend_key_height=7,
+            legend_entry_spacing_x=1.2,
+            legend_key_width=5,
+            legend_key_height=5,
             legend_text=element_text(size=8),
             legend_title=element_text(size=8),
             legend_margin=0,
@@ -249,9 +266,10 @@ def plot_dm_heatmap(counts, models, output_path):
                 family="Times New Roman",
                 margin={"t": 1, "b": -1, "unit": "pt"},
             ),
-            figure_size=(90 * mm_to_in, 140 * mm_to_in),
+            figure_size=(90 * mm_to_in, 145 * mm_to_in),
         )
     )
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
     p.save(output_path, dpi=300)
     print(f"Saved {output_path}")
 
