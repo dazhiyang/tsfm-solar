@@ -11,7 +11,7 @@ warnings.filterwarnings("ignore")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROCESSED_DIR = os.path.join(SCRIPT_DIR, "..", "Data", "Processed")
 FORECAST_DIR = os.path.join(SCRIPT_DIR, "..", "Data", "Forecasts")
-TEX_DIR = os.path.join(SCRIPT_DIR, "..", "tex")
+TEX_DIR = os.path.join(SCRIPT_DIR, "..", "Revision2")
 
 # Baseline Model Name
 BASELINE_MODEL = "CLIPER"
@@ -241,8 +241,8 @@ def main():
     stations_display = [STN_MAPPING.get(s, s).upper() for s in raw_stations]
     
     results_list = []
-    # Targeted Order: Regression, TSFMs, All, Oracle
-    group_order = ['Regression', 'TSFMs', 'All', 'Oracle']
+    # Targeted Order: ensembles, best individual, then Oracle
+    group_order = ['Best individual', 'Regression', 'TSFMs', 'All', 'Oracle']
 
     for i, raw_stn in enumerate(raw_stations):
         stn_disp = stations_display[i]
@@ -289,8 +289,28 @@ def main():
                     'RMSE': rmse, 'nRMSE': nrmse, 'MBE': mbe, 'nMBE': nmbe, 'Skill': skill,
                     'raw_sums': raw_sums
                 })
+
+            # 2. Best individual model (lowest daytime RMSE among all non-baseline models)
+            best_name, best_rmse_so_far, best_pred = None, np.inf, None
+            for m_name, m_pred in forecasts[var].items():
+                if m_name == BASELINE_MODEL:
+                    continue
+                rmse_m, _, _, _, _ = calculate_metrics(y_true, m_pred, zenith)
+                if not np.isnan(rmse_m) and rmse_m < best_rmse_so_far:
+                    best_rmse_so_far = rmse_m
+                    best_name = m_name
+                    best_pred = m_pred
+            if best_pred is not None:
+                rmse, nrmse, mbe, nmbe, raw_sums = calculate_metrics(y_true, best_pred, zenith)
+                skill = (1 - (rmse / baseline_rmse)) * 100 if not np.isnan(baseline_rmse) else np.nan
+                print(f"  {var} best individual: {best_name} (RMSE={rmse:.1f})")
+                results_list.append({
+                    'Station': stn_disp, 'Variable': var, 'Group': 'Best individual',
+                    'RMSE': rmse, 'nRMSE': nrmse, 'MBE': mbe, 'nMBE': nmbe, 'Skill': skill,
+                    'raw_sums': raw_sums, 'BestModel': best_name
+                })
             
-            # 2. 'Oracle' model
+            # 3. Oracle model
             # Use all unique models from 'All' pool
             all_list = GROUPS['All']
             preds = [forecasts[var][m] for m in all_list if m in forecasts[var]]
